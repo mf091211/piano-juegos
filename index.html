@@ -2242,14 +2242,17 @@ const Duo = {
   countdown(ms) {
     $('sgLoop').checked = false; $('sgRamp').checked = false;
     const box = $('duoCount'), end = performance.now() + ms;
-    box.classList.remove('hidden');
-    const tick = () => {
-      const left = end - performance.now();
-      if (left <= 0) { box.classList.add('hidden'); SG.duo = true; this.pScore = null; SG._begin(); return; }
-      box.innerHTML = `<div><small>${this.partner ? this.partner.name + ' · ' + INST[this.partner.inst] : 'Tu amigo'} toca con vos</small><b>${Math.ceil(left / 1000)}</b><small>${HANDS[SG.hand]} · ${MODES[SG.mode]}</small></div>`;
-      requestAnimationFrame(tick);
+    box.classList.remove('hidden'); clearInterval(this.cd); clearTimeout(this.go);
+    const who = this.partner ? this.partner.name + ' · ' + INST[this.partner.inst] : 'Tu amigo';
+    const paint = () => {
+      box.textContent = '';
+      const d = document.createElement('div'), a = document.createElement('small'), b = document.createElement('b'), c = document.createElement('small');
+      a.textContent = who + ' toca con vos'; b.textContent = Math.max(1, Math.ceil((end - performance.now()) / 1000)); c.textContent = `${HANDS[SG.hand]} · ${MODES[SG.mode]}`;
+      d.append(a, b, c); box.append(d);
     };
-    tick();
+    paint(); this.cd = setInterval(paint, 200);
+    // temporizador (no requestAnimationFrame): arranca a tiempo aunque la pestaña no se esté dibujando
+    this.go = setTimeout(() => { clearInterval(this.cd); box.classList.add('hidden'); SG.duo = true; this.pScore = null; SG._begin(); }, ms);
   },
   hud() {
     const h = $('duoHud'); if (!h) return;
