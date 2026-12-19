@@ -83,6 +83,9 @@
   .duocount{position:fixed;inset:0;display:grid;place-items:center;z-index:60;pointer-events:none}
   .duocount div{display:grid;justify-items:center;gap:4px;background:rgba(10,8,20,.82);padding:22px 40px;border-radius:18px}
   .duocount b{font-size:84px;line-height:1;color:var(--acc)}
+  .lobby{display:grid;gap:6px;max-height:200px;overflow:auto;font-size:14px}
+  .lroom{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,.05)}
+  .chat{max-height:130px;overflow:auto;font-size:14px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.25);margin-bottom:6px;min-height:40px}
   .duovs{display:grid;gap:2px;padding:8px 14px;border-radius:10px;background:rgba(120,100,255,.14);margin:4px 0}
   /* aprender */
   .learnTop{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -210,7 +213,11 @@
           <div class="row" id="duoOff"><button id="duoHost">Crear sala</button><span class="hint">o</span>
             <input id="duoIn" maxlength="4" placeholder="CÓDIGO" style="width:90px;text-transform:uppercase;letter-spacing:2px"><button id="duoJoin">Unirme</button>
             <span class="hidden" id="duoCodeBox">Código de la sala: <b class="duocode" id="duoCode"></b> <button id="duoCopy">Copiar</button></span></div>
+          <label class="lbl"><input type="checkbox" id="duoPub" checked> Sala pública (cualquiera la ve en la lista y puede entrar)</label>
+          <div id="duoLobby"><div class="hint">🌎 Salas abiertas ahora</div><div class="lobby" id="lobbyList">Buscando salas…</div></div>
           <div class="row hidden" id="duoOnBox"><button id="duoLeave">Salir de la sala</button></div>
+          <div class="hidden" id="duoChatBox"><div class="chat" id="duoChat"></div>
+            <div class="row"><input id="duoSay" maxlength="140" placeholder="Escribile algo…" style="flex:1"><span class="row" id="duoQuick"><button>👍</button><button>🔥</button><button>😂</button><button>Otra vez</button><button>Más lento</button></span></div></div>
           <div class="duost" id="duoStatus">Uno crea la sala y le pasa el código al otro. Después, el que aprieta «Empezar» elige la canción y su mano; el otro toca la otra mano, a la vez.</div>
           <div class="hint">🎸 Guitarra: las notas muy graves o muy agudas se pasan a una octava que la guitarra tiene. Tocá de a una nota, con el micrófono cerca del amplificador. Con auriculares, cada uno escucha lo que toca el otro.</div>
         </div>
@@ -2162,23 +2169,31 @@ const Duo = {
     try { await this.lib(); } catch (e) { this.status(e.message, 'bad'); return; }
     const code = this.newCode();
     const p = this.peer = new Peer('pianoduo-' + code);
-    p.on('open', () => { this.code = code; $('duoCode').textContent = code; $('duoCodeBox').classList.remove('hidden'); this.status('Pasale el código a tu amigo y esperá que entre…'); });
+    this.role = 'host';
+    p.on('open', () => { this.code = code; $('duoCode').textContent = code; $('duoCodeBox').classList.remove('hidden'); this.status($('duoPub').checked ? 'Sala pública abierta: aparece en la lista de todos. También podés pasar el código.' : 'Pasale el código a tu amigo y esperá que entre…'); this.advertise(); });
+    p.on('disconnected', () => { try { p.reconnect(); } catch (e) {} });
     p.on('connection', c => { if (this.on) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); }); return; } this.use(c); });
     p.on('error', e => { if (e.type === 'unavailable-id') { this.host(); return; } this.status('Error de conexión: ' + e.type, 'bad'); });
   },
-  async join() {
-    const code = $('duoIn').value.trim().toUpperCase();
+  async join(codeArg, retry) {
+    const code = (codeArg || $('duoIn').value).trim().toUpperCase();
     if (!/^[A-Z]{4}$/.test(code)) { this.status('El código tiene 4 letras', 'bad'); return; }
-    this.close(); this.status('Conectando…');
+    const tries = retry || 0;
+    this.close(true); this.status(tries ? `Reconectando… (intento ${tries})` : 'Conectando…');
     try { await this.lib(); } catch (e) { this.status(e.message, 'bad'); return; }
+    this.role = 'guest'; this.lastCode = code; this.tries = tries;
     const p = this.peer = new Peer();
     p.on('open', () => this.use(p.connect('pianoduo-' + code, { reliable: true })));
-    p.on('error', e => this.status(e.type === 'peer-unavailable' ? 'No existe esa sala. Revisá el código.' : 'Error de conexión: ' + e.type, 'bad'));
+    p.on('error', e => {
+      if (e.type === 'peer-unavailable' && tries) { this.retry(); return; }
+      this.status(e.type === 'peer-unavailable' ? 'No existe esa sala (o ya se cerró). Revisá el código.' : 'Error de conexión: ' + e.type, 'bad');
+    });
   },
   use(c) {
     this.conn = c;
     c.on('open', () => {
-      this.hello(); this.ui();
+      this.tries = 0; clearTimeout(this.rt); this.hello(); this.ui(); this.advertise();
+      if (typeof toast === 'function') toast('👥', 'Conectados', 'Ya pueden tocar juntos');
       clearInterval(this.timer);
       this.timer = setInterval(() => { if (this.on) this.send({ t: 'ping', at: performance.now() }); this.hud(); }, 1500);
       this.send({ t: 'ping', at: performance.now() });
@@ -2187,14 +2202,21 @@ const Duo = {
     c.on('close', () => this.lost());
     c.on('error', () => this.lost());
   },
+  retry() {
+    if (this.leaving || !this.lastCode) return;
+    const n = (this.tries || 0) + 1;
+    if (n > 8) { this.status('No pude reconectar. Pedile a tu amigo que cree la sala de nuevo.', 'bad'); return; }
+    clearTimeout(this.rt); this.rt = setTimeout(() => this.join(this.lastCode, n), 1500 + n * 500);
+  },
   lost() {
     if (!this.conn) return;
     this.conn = null; this.partner = null; this.pScore = null; this.ui();
-    this.status('Se cortó la conexión con tu amigo.', 'bad');
+    if (this.role === 'guest' && !this.leaving) { this.status('Se cortó la conexión: reconectando…', 'bad'); this.retry(); }
+    else { this.status(this.role === 'host' ? 'Tu amigo se desconectó. La sala sigue abierta: puede volver a entrar.' : 'Se cortó la conexión con tu amigo.', 'bad'); this.advertise(); }
     if (typeof toast === 'function') toast('👥', 'Se desconectó tu amigo', 'Podés seguir tocando solo');
     if (SG.duo) SG.duo = false;
   },
-  close() { clearInterval(this.timer); try { this.conn && this.conn.close(); } catch (e) {} try { this.peer && this.peer.destroy(); } catch (e) {} this.conn = null; this.peer = null; this.partner = null; this.code = null; $('duoCodeBox').classList.add('hidden'); this.ui(); },
+  close(keepRetry) { clearInterval(this.timer); if (!keepRetry) { clearTimeout(this.rt); this.lastCode = null; } this.role = null; Lobby.set(null); try { this.conn && this.conn.close(); } catch (e) {} try { this.peer && this.peer.destroy(); } catch (e) {} this.conn = null; this.peer = null; this.partner = null; this.code = null; $('duoCodeBox').classList.add('hidden'); this.ui(); },
   send(o) { if (this.on) try { this.conn.send(o); } catch (e) {} },
   hello() { this.send({ t: 'hi', name: this.name || 'Amigo', inst: this.inst }); },
   recv(d) {
@@ -2209,6 +2231,8 @@ const Duo = {
       case 'end': this.pScore = Object.assign(d, { done: true }); this.hud(); this.showVs(); break;
       case 'quit': this.pScore = null; if (typeof toast === 'function') toast('👥', `${this.partner?.name || 'Tu amigo'} salió de la canción`, 'Podés seguir tocando'); break;
       case 'start': this.remoteStart(d); break;
+      case 'bye': this.lastCode = null; clearTimeout(this.rt); this.leaving = true; setTimeout(() => { this.leaving = false; }, 3000); try { this.conn.close(); } catch (e) {} this.lost(); this.status(`${this.partner ? this.partner.name : 'Tu amigo'} cerró la sala.`, 'bad'); break;
+      case 'chat': this.chat(String(d.txt || '').slice(0, 140), this.partner ? this.partner.name : 'Amigo'); break;
       case 'nosong': this.status('Tu amigo no tiene esa canción (los MIDI importados no se comparten). Elegí una de la lista.', 'bad'); break;
     }
   },
@@ -2271,10 +2295,27 @@ const Duo = {
     v.append(line('Vos', me, ` · ${pct({ hits: SG.hits, total: SG.total })}%`), line(nm, him, ` · ${pct(this.pScore)}%`));
     const r = document.createElement('b'); r.textContent = me + him > 0 ? `Juntos: ${(me + him).toLocaleString('es')} pts · ` + (me === him ? 'empate' : me > him ? '¡ganaste vos!' : `ganó ${nm}`) : ''; v.append(r);
   },
+  chat(txt, who) {
+    if (!txt) return;
+    const box = $('duoChat'), d = document.createElement('div'), b = document.createElement('b');
+    b.textContent = who + ': '; d.append(b, document.createTextNode(txt)); box.append(d);
+    while (box.children.length > 30) box.firstChild.remove();
+    box.scrollTop = box.scrollHeight;
+    if (who !== 'Vos' && SG.state === 'play') { this.pNote = null; if (typeof toast === 'function') toast('💬', who, txt); }
+  },
+  say(txt) { txt = String(txt).trim().slice(0, 140); if (!txt || !this.on) return; this.send({ t: 'chat', txt }); this.chat(txt, 'Vos'); },
+  // anuncio en el lobby público: solo si la sala es pública y todavía espera jugador
+  advertise() {
+    if (this.role !== 'host' || !this.code || !$('duoPub').checked || this.on) { Lobby.set(null); return; }
+    const p = SG.piece();
+    Lobby.set({ code: this.code, name: this.name || 'Anónimo', inst: this.inst, song: BUILTIN_IDS.has(p.id) ? p.t : '', at: Date.now() });
+  },
   ui() {
     const on = this.on;
     $('duoOff').classList.toggle('hidden', on);
     $('duoOnBox').classList.toggle('hidden', !on);
+    $('duoChatBox').classList.toggle('hidden', !on);
+    $('duoLobby').classList.toggle('hidden', on);
     if (on) { $('duoCodeBox').classList.add('hidden'); this.status(`Conectado con ${this.partner ? this.partner.name + ' (' + INST[this.partner.inst] + ')' : 'tu amigo'}. Elegí canción y mano: tu amigo toca la otra.`, 'ok'); }
     $('sgPlay').textContent = on ? 'Empezar juntos ▶' : 'Empezar ▶';
     $('duoBtn').classList.toggle('live', on);
@@ -2303,7 +2344,11 @@ $('duoBtn').onclick = () => { $('duoPanel').classList.toggle('hidden'); if (!$('
 $('duoHost').onclick = () => Duo.host();
 $('duoJoin').onclick = () => Duo.join();
 $('duoIn').onkeydown = e => { if (e.key === 'Enter') Duo.join(); };
-$('duoLeave').onclick = () => { Duo.send({ t: 'quit' }); Duo.close(); Duo.status('Saliste de la sala.'); };
+$('duoLeave').onclick = () => { Duo.leaving = true; Duo.send({ t: 'bye' }); Duo.close(); Duo.leaving = false; Duo.status('Saliste de la sala.'); };
+$('duoSay').onkeydown = e => { if (e.key === 'Enter') { Duo.say($('duoSay').value); $('duoSay').value = ''; } };
+document.querySelectorAll('#duoQuick button').forEach(b => b.onclick = () => Duo.say(b.textContent));
+$('duoPub').checked = store.get('duoPub', true);
+$('duoPub').onchange = () => { store.set('duoPub', $('duoPub').checked); Duo.advertise(); };
 $('duoName').value = Duo.name;
 $('duoName').onchange = () => { Duo.name = $('duoName').value.trim().slice(0, 20); store.set('duoName', Duo.name); Duo.hello(); };
 $('duoCopy').onclick = () => { navigator.clipboard?.writeText(Duo.code).then(() => Duo.status('Código copiado. Mandáselo a tu amigo.')).catch(() => {}); };
@@ -2311,6 +2356,45 @@ const instBtns = document.querySelectorAll('#instSel button');
 const paintInst = () => instBtns.forEach(b => b.classList.toggle('on', b.dataset.i === Duo.inst));
 instBtns.forEach(b => b.onclick = () => { Duo.inst = b.dataset.i; store.set('inst', Duo.inst); paintInst(); Duo.hello(); Duo.ui(); });
 paintInst();
+
+// ================= Lobby público (salas abiertas) =================
+// Cada sala pública se anuncia en un lugar de encuentro común (Trystero, sin servidor propio).
+const Lobby = {
+  room: null, ad: null, list: new Map(), want: null, loading: null,
+  async open() {
+    if (this.room || this.loading) return this.loading;
+    this.loading = (async () => {
+      try {
+        const { joinRoom } = await import('https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm');
+        this.room = joinRoom({ appId: 'mf091211.github.io/piano-juegos', identity: 'none' }, 'lobby-v1');
+        this.ad = this.room.makeUserState('sala', { code: null });
+        this.ad.onChange((v, { userId, self, removed }) => {
+          if (self) return;
+          if (removed || !v || !/^[A-Z]{4}$/.test(v.code || '')) this.list.delete(userId);
+          else this.list.set(userId, { code: v.code, name: String(v.name || 'Anónimo').slice(0, 20), inst: INST[v.inst] ? v.inst : 'piano', song: String(v.song || '').slice(0, 60) });
+          this.render();
+        });
+        if (this.want !== undefined) this.ad.set(this.want || { code: null });
+        this.render();
+      } catch (e) { $('lobbyList').textContent = 'No pude cargar las salas públicas (¿hay internet?). Igual podés entrar con un código.'; this.loading = null; }
+    })();
+    return this.loading;
+  },
+  set(info) { this.want = info; if (this.ad) try { this.ad.set(info || { code: null }); } catch (e) {} },
+  render() {
+    const box = $('lobbyList'); box.textContent = '';
+    const rooms = [...this.list.values()].filter(r => r.code !== Duo.code);
+    if (!rooms.length) { box.textContent = this.room ? 'No hay salas abiertas ahora. Creá una pública y esperá que alguien entre.' : 'Buscando salas…'; return; }
+    for (const r of rooms) {
+      const row = document.createElement('div'); row.className = 'lroom';
+      const t = document.createElement('span'); t.textContent = `${r.inst === 'guitar' ? '🎸' : '🎹'} ${r.name}` + (r.song ? ` · ${r.song}` : '');
+      const b = document.createElement('button'); b.textContent = 'Entrar'; b.onclick = () => Duo.join(r.code);
+      row.append(t, b); box.append(row);
+    }
+  },
+};
+$('duoBtn').addEventListener('click', () => Lobby.open());
+setInterval(() => { if (Duo.role === 'host' && !Duo.on) Duo.advertise(); }, 5000);
 </script>
 <script>showView(store.get('view', 'song'));</script>
 </body>
