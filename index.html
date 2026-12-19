@@ -694,6 +694,9 @@ const Mic = {
     const sel = $('mic'); sel.innerHTML = '';
     devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Micrófono ' + (i + 1); sel.appendChild(o); });
     sel.value = this.stream.getAudioTracks()[0].getSettings().deviceId || ''; sel.hidden = devs.length < 2;
+    // guitarra por pedalera/placa USB (Valeton GP-5 y similares): si no elegiste otra entrada, la usamos sola
+    const ped = devs.find(d => /valeton|gp-?5|guitar|line|instrument/i.test(d.label));
+    if (ped && !store.get('mic') && typeof Duo !== 'undefined' && Duo.inst === 'guitar' && sel.value !== ped.deviceId) { store.set('mic', ped.deviceId); return this.start(ped.deviceId); }
   },
   // ¿alguna de las notas esperadas está sonando? Evita confundirla con armónicos de otra nota.
   guided(ex, r, r2, ym) {
