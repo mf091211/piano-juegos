@@ -215,7 +215,11 @@
             <span class="hidden" id="duoCodeBox">Código de la sala: <b class="duocode" id="duoCode"></b> <button id="duoCopy">Copiar</button></span></div>
           <label class="lbl"><input type="checkbox" id="duoPub" checked> Sala pública (cualquiera la ve en la lista y puede entrar)</label>
           <div id="duoLobby"><div class="hint">🌎 Salas abiertas ahora</div><div class="lobby" id="lobbyList">Buscando salas…</div></div>
-          <div class="row hidden" id="duoOnBox"><button id="duoLeave">Salir de la sala</button></div>
+          <div class="row hidden" id="duoOnBox"><button id="duoLeave">Salir de la sala</button>
+            <label class="lbl">🔊 Volumen de tu amigo <input type="range" id="duoVol" min="0" max="1" step="0.05" value="0.9"></label>
+            <button class="hidden" id="duoAudioGo">🔊 Activar sonido de tu amigo</button>
+            <span class="hint" id="duoAudioSt"></span></div>
+          <audio id="duoAudio" autoplay playsinline></audio>
           <div class="hidden" id="duoChatBox"><div class="chat" id="duoChat"></div>
             <div class="row"><input id="duoSay" maxlength="140" placeholder="Escribile algo…" style="flex:1"><span class="row" id="duoQuick"><button>👍</button><button>🔥</button><button>😂</button><button>Otra vez</button><button>Más lento</button></span></div></div>
           <div class="duost" id="duoStatus">Uno crea la sala y le pasa el código al otro. Después, el que aprieta «Empezar» elige la canción y su mano; el otro toca la otra mano, a la vez.</div>
@@ -2451,6 +2455,8 @@ function assignFrets(notes) {
         : ns.map(n => pcName(n.m) + (this.hand === 'B' ? (n.hand === 'R' ? ' (der.)' : ' (izq.)') : '')).join(' y ');
       g.fillText('Tocá ' + txt, W / 2, hy * 0.4);
     }
+    // ---------- cómo le va a tu amigo (modo dúo) ----------
+    if (this.duo && typeof Duo !== 'undefined' && Duo.on) this.drawPartner(g, now);
     if (this.paused) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff'; g.font = '900 46px system-ui'; g.fillText('Pausa', W / 2, H / 2); g.font = '500 15px system-ui'; g.fillText('Espacio para seguir', W / 2, H / 2 + 30); }
   };
 
@@ -2466,6 +2472,71 @@ function assignFrets(notes) {
     const r = this.rings[this.rings.length - 1]; if (r && r.m === m) { r.x = x; r.c = c; }
   };
 }
+
+// ================= Tablatura (modo guitarra) =================
+// 6 líneas: arriba la 1.ª cuerda (Mi aguda), abajo la 6.ª (Mi grave). El número es el traste.
+{
+  const staff0 = SG.drawStaff.bind(SG);
+  SG.drawStaff = function () {
+    if (!this.guitar) return staff0();
+    const c = $('sgStaff'), g = c.getContext('2d'), d = devicePixelRatio || 1, r = c.getBoundingClientRect(), W = r.width, H = r.height;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.fillStyle = '#f6f2e8'; g.fillRect(0, 0, W, H);
+    const top = H * 0.16, gap = (H * 0.72) / 5, playX = 120, ppb = Math.max(34, 260 / this.p.bar) * (this.p.unit ? 0.55 : 1);
+    const yOf = s => top + (5 - s) * gap;
+    // líneas (más gruesas las graves)
+    for (let s = 0; s < 6; s++) { g.strokeStyle = '#9a917f'; g.lineWidth = 0.8 + (5 - s) * 0.25; g.beginPath(); g.moveTo(0, yOf(s)); g.lineTo(W, yOf(s)); g.stroke(); }
+    // compases
+    g.strokeStyle = '#b8af9f'; g.lineWidth = 1;
+    for (let b = this.p.pickup; b <= this.len + 0.01; b += this.p.bar) { const x = playX + (b - this.tb) * ppb; if (x > 50 && x < W) { g.beginPath(); g.moveTo(x, yOf(5)); g.lineTo(x, yOf(0)); g.stroke(); } }
+    // números
+    const fs = Math.min(17, gap * 1.05);
+    g.font = `800 ${fs}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const n of this.notes) {
+      if (n.str == null) continue;
+      const x = playX + (n.beat - this.tb) * ppb; if (x < 50 || x > W + 20) continue;
+      const y = yOf(n.str), txt = String(n.fret), w = g.measureText(txt).width + 6;
+      // duración: rayita suave hasta donde suena
+      if (n.req && n.dur * ppb > 24) { g.fillStyle = 'rgba(217,115,13,.18)'; g.fillRect(x + w / 2, y - 2, n.dur * ppb - w / 2 - 4, 4); }
+      g.fillStyle = '#f6f2e8'; g.fillRect(x - w / 2, y - fs / 2 - 1, w, fs + 2);
+      g.fillStyle = n.st === 'hit' ? '#16a34a' : n.st === 'miss' ? '#dc2626' : n.req ? '#1c1a17' : '#c3bba9';
+      g.fillText(txt, x, y + 1);
+    }
+    const fade = g.createLinearGradient(0, 0, 84, 0); fade.addColorStop(0, '#f6f2e8'); fade.addColorStop(0.75, '#f6f2e8'); fade.addColorStop(1, 'rgba(246,242,232,0)');
+    g.fillStyle = fade; g.fillRect(0, 0, 84, H);
+    // nombres de las cuerdas
+    g.font = `700 ${Math.min(12, gap * 0.8)}px system-ui`; g.fillStyle = '#5b564d'; g.textAlign = 'left';
+    for (let s = 0; s < 6; s++) g.fillText(GNAMES[s] + (s === 0 ? '₆' : s === 5 ? '₁' : ''), 8, yOf(s));
+    g.font = `900 ${gap * 1.1}px system-ui`; g.fillStyle = '#1c1a17'; g.save(); g.translate(56, (yOf(0) + yOf(5)) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText('TAB', 0, 0); g.restore();
+    g.strokeStyle = 'rgba(255,140,40,.85)'; g.lineWidth = 2; g.beginPath(); g.moveTo(playX, yOf(5) - 12); g.lineTo(playX, yOf(0) + 12); g.stroke();
+  };
+}
+
+SG.drawPartner = function (g, now) {
+  const W = this.W, P = Duo.pScore || {}, nm = Duo.partner ? Duo.partner.name : 'Tu amigo', ins = (P.inst || (Duo.partner && Duo.partner.inst)) === 'guitar' ? '🎸' : '🎹';
+  const bw = Math.min(250, W * 0.36), bx = W - bw - 12, by = 36, bh = 92;
+  const acc = P.done ? Math.round((P.hits || 0) / (P.done + (P.wrong || 0) * 0.5) * 100) : 100;
+  g.save();
+  g.fillStyle = P.fever ? `hsla(${(now / 8) % 360},60%,18%,.86)` : 'rgba(12,9,26,.8)'; g.strokeStyle = 'rgba(200,180,255,.35)'; g.lineWidth = 1.5;
+  g.beginPath(); g.roundRect(bx, by, bw, bh, 12); g.fill(); g.stroke();
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.font = '800 14px system-ui'; g.fillStyle = '#e6dcff';
+  const live = Duo.hearing ? ' 🔊' : '';
+  g.fillText(`${ins} ${nm}${live}`.slice(0, 30), bx + 12, by + 21);
+  g.font = '900 22px system-ui'; g.fillStyle = '#fff'; g.fillText((P.score || 0).toLocaleString('es'), bx + 12, by + 47);
+  g.textAlign = 'right'; g.font = '700 13px system-ui'; g.fillStyle = acc >= 90 ? '#7ee2a8' : acc >= 70 ? '#ffd27a' : '#ff8090';
+  g.fillText(`${acc}% precisión`, bx + bw - 12, by + 21);
+  g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(`${P.hits || 0}/${P.total || 0} notas` + ((P.combo || 0) > 4 ? ` · combo ${P.combo}` : ''), bx + bw - 12, by + 45);
+  // progreso
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(bx + 12, by + 56, bw - 24, 5);
+  g.fillStyle = P.fever ? '#ff7ad0' : '#a78bfa'; g.fillRect(bx + 12, by + 56, (bw - 24) * (P.total ? Math.min(1, (P.done || 0) / P.total) : 0), 5);
+  // último juicio y última nota que tocó
+  const j = Duo.pJ, ja = j ? (now - j.t) / 1000 : 9;
+  g.textAlign = 'left'; g.font = '800 15px system-ui';
+  if (ja < 1.2) { g.globalAlpha = 1 - ja / 1.2; g.fillStyle = j.c; g.fillText(j.x, bx + 12, by + 82); g.globalAlpha = 1; }
+  if (Duo.pNote != null && now - Duo.pNoteAt < 900) { g.textAlign = 'right'; g.fillStyle = 'rgba(230,220,255,.9)'; g.fillText('♪ ' + noteName(Duo.pNote), bx + bw - 12, by + 82); }
+  g.restore();
+};
 </script>
 <script>// ================= Modo dúo (tocar con un amigo online) =================
 // Conexión directa entre dos navegadores con PeerJS. Cada uno toca su parte en su compu
@@ -2497,6 +2568,7 @@ const Duo = {
     try { await this.lib(); } catch (e) { this.status(e.message, 'bad'); return; }
     const code = this.newCode();
     const p = this.peer = new Peer('pianoduo-' + code);
+    this.listenCalls(p);
     this.role = 'host';
     p.on('open', () => { this.code = code; $('duoCode').textContent = code; $('duoCodeBox').classList.remove('hidden'); this.status($('duoPub').checked ? 'Sala pública abierta: aparece en la lista de todos. También podés pasar el código.' : 'Pasale el código a tu amigo y esperá que entre…'); this.advertise(); });
     p.on('disconnected', () => { try { p.reconnect(); } catch (e) {} });
@@ -2511,6 +2583,7 @@ const Duo = {
     try { await this.lib(); } catch (e) { this.status(e.message, 'bad'); return; }
     this.role = 'guest'; this.lastCode = code; this.tries = tries;
     const p = this.peer = new Peer();
+    this.listenCalls(p);
     p.on('open', () => this.use(p.connect('pianoduo-' + code, { reliable: true })));
     p.on('error', e => {
       if (e.type === 'peer-unavailable' && tries) { this.retry(); return; }
@@ -2520,7 +2593,7 @@ const Duo = {
   use(c) {
     this.conn = c;
     c.on('open', () => {
-      this.tries = 0; clearTimeout(this.rt); this.hello(); this.ui(); this.advertise();
+      this.tries = 0; clearTimeout(this.rt); this.hello(); this.ui(); this.advertise(); setTimeout(() => this.shareAudio(), 400);
       if (typeof toast === 'function') toast('👥', 'Conectados', 'Ya pueden tocar juntos');
       clearInterval(this.timer);
       this.timer = setInterval(() => { if (this.on) this.send({ t: 'ping', at: performance.now() }); this.hud(); }, 1500);
@@ -2538,13 +2611,52 @@ const Duo = {
   },
   lost() {
     if (!this.conn) return;
+    this.endAudio();
     this.conn = null; this.partner = null; this.pScore = null; this.ui();
     if (this.role === 'guest' && !this.leaving) { this.status('Se cortó la conexión: reconectando…', 'bad'); this.retry(); }
     else { this.status(this.role === 'host' ? 'Tu amigo se desconectó. La sala sigue abierta: puede volver a entrar.' : 'Se cortó la conexión con tu amigo.', 'bad'); this.advertise(); }
     if (typeof toast === 'function') toast('👥', 'Se desconectó tu amigo', 'Podés seguir tocando solo');
     if (SG.duo) SG.duo = false;
   },
-  close(keepRetry) { clearInterval(this.timer); if (!keepRetry) { clearTimeout(this.rt); this.lastCode = null; } this.role = null; Lobby.set(null); try { this.conn && this.conn.close(); } catch (e) {} try { this.peer && this.peer.destroy(); } catch (e) {} this.conn = null; this.peer = null; this.partner = null; this.code = null; $('duoCodeBox').classList.add('hidden'); this.ui(); },
+  close(keepRetry) { this.endAudio(); clearInterval(this.timer); if (!keepRetry) { clearTimeout(this.rt); this.lastCode = null; } this.role = null; Lobby.set(null); try { this.conn && this.conn.close(); } catch (e) {} try { this.peer && this.peer.destroy(); } catch (e) {} this.conn = null; this.peer = null; this.partner = null; this.code = null; $('duoCodeBox').classList.add('hidden'); this.ui(); },
+  // ---- audio en vivo: cada uno manda lo que entra por su micrófono/pedalera ----
+  listenCalls(p) {
+    p.on('call', call => {
+      try { this.inCall && this.inCall.close(); } catch (e) {}
+      this.inCall = call; call.answer();
+      call.on('stream', st => this.playRemote(st));
+      call.on('close', () => { if (this.inCall === call) { this.inCall = null; this.stopRemote(); } });
+      call.on('error', () => {});
+    });
+  },
+  shareAudio() {
+    if (!this.on || !this.peer) return;
+    this.send({ t: 'mic', on: !!(Mic.on && Mic.stream) });
+    if (!Mic.on || !Mic.stream) { try { this.outCall && this.outCall.close(); } catch (e) {} this.outCall = null; return; }
+    if (this.outCall && this.outStream === Mic.stream) return;
+    try { this.outCall && this.outCall.close(); } catch (e) {}
+    try {
+      this.outStream = Mic.stream; this.outCall = this.peer.call(this.conn.peer, Mic.stream);
+      this.outCall.on('close', () => { this.outCall = null; });
+      this.outCall.on('error', () => { this.outCall = null; });
+    } catch (e) { this.outCall = null; }
+  },
+  playRemote(st) {
+    const a = $('duoAudio'); a.srcObject = st; this.hearing = true; this.audioUi();
+    a.play().catch(() => { $('duoAudioGo').classList.remove('hidden'); });
+  },
+  stopRemote() { const a = $('duoAudio'); a.srcObject = null; this.hearing = false; this.audioUi(); },
+  endAudio() {
+    try { this.outCall && this.outCall.close(); } catch (e) {} try { this.inCall && this.inCall.close(); } catch (e) {}
+    this.outCall = this.inCall = null; this.outStream = null; this.pMic = false; this.stopRemote();
+  },
+  audioUi() {
+    const a = $('duoAudio'), el = $('duoAudioSt'); if (!el) return;
+    // con el micrófono prendido y sin auriculares, el micrófono lo escucharía y lo contaría como tuyo
+    const ok = canSound(); a.muted = !ok;
+    el.textContent = this.hearing ? (ok ? '🔊 Escuchás su instrumento en vivo' : '🎧 Marcá «Auriculares» para escucharlo (si no, tu micrófono lo confundiría con tus notas)')
+      : this.on ? (this.pMic ? 'Conectando su audio…' : 'Tu amigo no tiene el micrófono prendido: escuchás sus notas con el sintetizador') : '';
+  },
   send(o) { if (this.on) try { this.conn.send(o); } catch (e) {} },
   hello() { this.send({ t: 'hi', name: this.name || 'Amigo', inst: this.inst }); },
   recv(d) {
@@ -2556,6 +2668,8 @@ const Duo = {
       case 'pong': { const r = performance.now() - d.at; if (r > 0 && r < 5000) this.rtt = this.rtt * 0.6 + r * 0.4; break; }
       case 'n': this.partnerNote(+d.m); break;
       case 's': this.pScore = d; this.hud(); break;
+      case 'j': this.pJ = { x: String(d.x || '').slice(0, 24), c: /^#[0-9a-f]{3,8}$/i.test(d.c) ? d.c : '#fff', t: performance.now() }; break;
+      case 'mic': this.pMic = !!d.on; this.audioUi(); break;
       case 'end': this.pScore = Object.assign(d, { done: true }); this.hud(); this.showVs(); break;
       case 'quit': this.pScore = null; if (typeof toast === 'function') toast('👥', `${this.partner?.name || 'Tu amigo'} salió de la canción`, 'Podés seguir tocando'); break;
       case 'start': this.remoteStart(d); break;
@@ -2568,7 +2682,8 @@ const Duo = {
     if (!(m >= 21 && m <= 108)) return;
     this.pNote = m; this.pNoteAt = performance.now(); this.hud();
     // lo que toca el otro suena acá (si el micrófono no lo va a escuchar)
-    if (canSound()) playTone(m, 0.5, 0.13);
+    // si escuchamos su instrumento de verdad, no hace falta el sintetizador
+    if (canSound() && !this.hearing) playTone(m, 0.5, 0.13);
     if (SG.state === 'play' && SG.kx && SG.kx[m] != null) { SG.keyFx[m] = { t: performance.now(), kind: 'ghost', hand: OTHER[SG.hand] === 'L' ? 'L' : 'R' }; SG.burst(m, OTHER[SG.hand] === 'L' ? 'L' : 'R', 8); }
   },
   // arranque compartido: quien aprieta Empezar elige canción, y el otro toca la otra mano
@@ -2664,7 +2779,15 @@ SG.begin = function (opts = {}) {
   const quit = SG.quit.bind(SG);
   SG.quit = function () { if (this.duo && this.state === 'play') Duo.send({ t: 'quit' }); this.duo = false; quit(); };
 }
-setInterval(() => { if (SG.duo && SG.state === 'play') Duo.send({ t: 's', score: SG.score, hits: SG.hits, total: SG.total, combo: SG.combo }); }, 500);
+setInterval(() => { if (SG.duo && SG.state === 'play') Duo.send({ t: 's', score: SG.score, hits: SG.hits, total: SG.total, combo: SG.combo, done: SG.notes.filter(n => n.req && n.st !== 'pend').length, wrong: SG.wrong, fever: SG.fever, inst: Duo.inst }); }, 400);
+setInterval(() => { Duo.audioUi(); if (Duo.on && (!!(Mic.on && Mic.stream) !== !!Duo.outCall || (Duo.outCall && Duo.outStream !== Mic.stream))) Duo.shareAudio(); }, 1500);
+// los aciertos y errores también se los mostramos al amigo
+{ const pop0 = SG.pop.bind(SG);
+  SG.pop = function (text, m, col) { pop0(text, m, col); if (this.duo && Duo.on && /Perfecto|Bien|Temprano|Tarde|Fallaste|Esa es/.test(text)) Duo.send({ t: 'j', x: text.startsWith('Esa es') ? 'Nota equivocada' : text.replace(/ \(.*/, ''), c: col }); }; }
+$('duoVol').value = store.get('duoVol', 0.9); $('duoAudio').volume = +$('duoVol').value;
+$('duoVol').oninput = () => { $('duoAudio').volume = +$('duoVol').value; store.set('duoVol', +$('duoVol').value); };
+$('duoAudioGo').onclick = () => { $('duoAudio').play().then(() => $('duoAudioGo').classList.add('hidden')).catch(() => {}); };
+$('phones').addEventListener('change', () => Duo.audioUi());
 Input.on((m, src) => { if (Duo.on && src !== 'duo') Duo.send({ t: 'n', m }); });
 
 // --- controles ---
