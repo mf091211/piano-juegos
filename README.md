@@ -6,6 +6,6 @@ Abrilo en Chrome o Edge: https://mf091211.github.io/piano-juegos/
 
 ## Créditos
 
-Las obras marcadas «Completa» vienen de partituras de [Mutopia Project](https://www.mutopiaproject.org), simplificadas a una nota por mano. La mayoría son de dominio público. El Nocturno op. 9 n.º 2 de Chopin, la Gnossienne n.º 1 de Satie y Claro de luna de Beethoven (1.º y 2.º movimiento) están bajo licencia [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/); su versión simplificada se comparte bajo la misma licencia.
+Las obras marcadas «Completa» vienen de partituras de [Mutopia Project](https://www.mutopiaproject.org), simplificadas a una nota por mano. La mayoría son de dominio público. Las que la página marca «CC BY-SA» (por ejemplo la Sonata facile de Mozart, el Danubio azul, el Preludio en do sostenido menor de Rachmaninoff, Claro de luna de Beethoven y nocturnos de Chopin) están bajo licencia [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); su versión simplificada se comparte bajo la misma licencia.
 
-El modo dúo usa [PeerJS](https://peerjs.com) (licencia MIT) para conectar los dos navegadores.
+El modo dúo usa [PeerJS](https://peerjs.com) (MIT) para conectar los dos navegadores y [Trystero](https://github.com/dmotz/trystero) (MIT) para la lista de salas públicas.
