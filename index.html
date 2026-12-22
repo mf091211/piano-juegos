@@ -155,6 +155,11 @@
   @keyframes pop{from{transform:scale(0) rotate(-40deg);opacity:0}}
   .overlay .gain{color:#c9b8ff;font-weight:650}.overlay .lvup{color:var(--acc);font-weight:800;font-size:18px;animation:pop .5s both}
   .overlay .newach{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.overlay .newach span{background:#2a2240;border:1px solid #5a4a2a;border-radius:9px;padding:4px 9px;font-size:13px}
+#sgGame:fullscreen{background:#0b0816;padding:14px;display:flex;flex-direction:column;overflow:auto}
+#sgGame:fullscreen .gamebox{flex:1;display:flex}#sgGame:fullscreen #sgCanvas{height:100%!important;flex:1}
+.aibox{position:fixed;inset:0;background:rgba(5,3,12,.72);display:grid;place-items:center;z-index:60}.aibox.hidden{display:none}
+.aiin{background:#1a1430;border:1px solid #3b2f63;border-radius:16px;padding:22px 26px;width:min(440px,90vw);display:grid;gap:12px;color:#fff}
+.aibar{height:10px;background:#2b2347;border-radius:6px;overflow:hidden}.aibar i{display:block;height:100%;background:linear-gradient(90deg,#ffb547,#ff7ad0);transition:width .3s}
 </style>
 </head>
 <body>
@@ -2193,6 +2198,16 @@ function assignFrets(notes) {
     this.guitar = typeof Duo !== 'undefined' && Duo.inst === 'guitar';
     start0(opts);
     if (this.guitar) assignFrets(this.notes);
+    else {
+      // teclado enfocado en las notas que tocás vos: teclas más grandes y fáciles de ver
+      const mine = this.notes.filter(n => n.req).map(n => n.m);
+      if (mine.length) {
+        let lo = Math.min(...mine) - 1, hi = Math.max(...mine) + 1;
+        while (hi - lo < 24) { lo--; hi++; }
+        while (isBlack(lo)) lo--; while (isBlack(hi)) hi++;
+        this.lo = lo; this.hi = hi;
+      }
+    }
     this.theme = THEMES[themeOf(this.p)];
     this.shown = 0; this.comboAt = 0; this.lastCombo = 0;
     this.hills = [0, 1].map(k => Array.from({ length: 9 }, () => 0.35 + Math.random() * 0.65 * (k ? 0.6 : 1)));
@@ -2203,7 +2218,8 @@ function assignFrets(notes) {
     resize0();
     const W = this.W;
     this.vx = W / 2;                          // punto de fuga
-    this.horizon = this.hitY * 0.12;          // dónde termina la autopista
+    this.flat = !this.guitar && store.get('hwView', '2d') === '2d';
+    this.horizon = this.flat ? 0 : this.hitY * 0.12;          // dónde termina la autopista
     this.D = 1.35;                             // profundidad de la perspectiva
     if (this.guitar) {
       const lw = W / 6; this.lane = GTUNE.map((_, s) => ({ x: s * lw, w: lw }));
@@ -2228,6 +2244,7 @@ function assignFrets(notes) {
 
   // proyección: z = 0 en la línea de golpe, z = 1 en el horizonte
   SG.proj = function (z) {
+    if (this.flat) return { y: this.hitY - Math.max(-0.2, z) * this.hitY, s: 1 };
     const s = 1 / (1 + Math.max(-0.2, z) * this.D), s1 = 1 / (1 + this.D);
     return { y: this.horizon + (this.hitY - this.horizon) * (s - s1) / (1 - s1), s };
   };
@@ -2259,13 +2276,13 @@ function assignFrets(notes) {
     g.fillStyle = sun; g.fillRect(0, 0, W, hy);
     if (th.deco === 'moon' && !fv) { g.fillStyle = 'rgba(255,245,230,.9)'; g.beginPath(); g.arc(W * 0.8, hz * 0.9, 22, 0, 7); g.fill(); g.fillStyle = th.sky[0]; g.beginPath(); g.arc(W * 0.8 + 9, hz * 0.9 - 6, 20, 0, 7); g.fill(); }
     // colinas (dos capas, se mueven despacio con la música)
-    this.hills.forEach((hl, k) => {
+    if (!this.flat) this.hills.forEach((hl, k) => {
       g.fillStyle = k ? th.hill2 : th.hill; g.beginPath(); g.moveTo(0, hz + 40);
       const off = (this.tb * (k ? 3 : 6)) % (W / 4);
       for (let i = 0; i <= hl.length + 1; i++) { const x = i * W / (hl.length - 1) - off, h = hl[i % hl.length] * (k ? 34 : 60); g.quadraticCurveTo(x - W / 16, hz - h, x, hz - h * 0.4); }
       g.lineTo(W, hz + 40); g.lineTo(W, H); g.lineTo(0, H); g.fill();
     });
-    if (th.deco === 'columns' && !fv) { g.fillStyle = 'rgba(255,220,160,.07)'; for (let i = 0; i < 7; i++) { const x = W * (i + 0.5) / 7; g.fillRect(x - 6, hz - 70, 12, 70); g.fillRect(x - 10, hz - 74, 20, 5); } }
+    if (th.deco === 'columns' && !fv && !this.flat) { g.fillStyle = 'rgba(255,220,160,.07)'; for (let i = 0; i < 7; i++) { const x = W * (i + 0.5) / 7; g.fillRect(x - 6, hz - 70, 12, 70); g.fillRect(x - 10, hz - 74, 20, 5); } }
     // ---------- autopista ----------
     const L0 = this.guitar ? 0 : this.kx[this.lo], R0 = this.guitar ? W : this.kx[this.hi] + this.kw[this.hi];
     const far = this.proj(1), near = { y: hy, s: 1 };
@@ -2305,7 +2322,14 @@ function assignFrets(notes) {
     }
     // ---------- notas ----------
     const T = this.mode === 'wait' && !this.demo ? this.nextPending() : null;
-    const vis = this.notes.filter(n => n.beat <= this.tb + look * 1.02 && n.beat + n.dur >= this.tb - 0.6).sort((a, b) => b.beat - a.beat);
+    if (this.flat) {
+      const up = this.win(this.tb - 0.1, this.tb + look).filter(n => n.req && n.st === 'pend'), seen = new Set();
+      for (const n of up.slice(0, 6)) { if (seen.has(n.m) || this.kx[n.m] == null) continue; seen.add(n.m);
+        const k = 1 - Math.min(1, Math.max(0, (n.beat - this.tb) / look)), col = HCOL[n.hand];
+        const lg = g.createLinearGradient(0, 0, 0, hy); lg.addColorStop(0, rgbaA(col, 0)); lg.addColorStop(1, rgbaA(col, 0.08 + 0.22 * k));
+        g.fillStyle = lg; g.fillRect(this.kx[n.m], 0, this.kw[n.m], hy); }
+    }
+    const vis = this.win(this.tb - 8, this.tb + look * 1.02).filter(n => n.beat + n.dur >= this.tb - 0.6).reverse();
     for (const n of vis) {
       const ln = this.laneOf(n); if (!ln || ln.x == null) continue;
       const col = this.colOf(n), outPart = n.beat < this.b0 - 1e-6 || n.beat >= this.b1 - 1e-6;
@@ -2319,17 +2343,18 @@ function assignFrets(notes) {
       }
       if (z0 < -0.01) continue;
       // gema
-      const pr = this.proj(z0), sc = pr.s, gh = Math.max(7, 22 * sc), pad = (this.guitar ? 8 : isBlack(n.m) ? 1 : 2.5) * sc;
+      const pr = this.proj(z0), sc = pr.s, gh = this.flat ? Math.max(18, Math.min(34, (n.dur / look) * hy * 0.92)) : Math.max(7, 22 * sc), pad = (this.guitar ? 8 : isBlack(n.m) ? 1 : 2.5) * sc;
       const xl = this.px(ln.x, sc) + pad, xr = this.px(ln.x + ln.w, sc) - pad, w = xr - xl, yb = pr.y, yt = yb - gh;
       const next = n.req && n.st === 'pend' && (T != null ? Math.abs(n.beat - T) < 1e-6 : Math.abs(n.beat - this.tb) * this.spb < 0.45);
-      if ((next || (fv && n.req && n.st === 'pend')) && a > 0.5) { g.shadowColor = rgbaA(col, 1); g.shadowBlur = (next ? 22 : 12) + 8 * Math.sin(now / 140); }
+      if ((next || (fv && n.req && n.st === 'pend')) && a > 0.5) { const gl = (next ? 7 : 4) + 3 * Math.sin(now / 140);
+        g.globalCompositeOperation = 'lighter'; g.fillStyle = rgbaA(col, next ? 0.35 : 0.2); g.beginPath(); g.roundRect(xl - gl, yt - gl, w + gl * 2, gh + gl * 2, 12); g.fill(); g.globalCompositeOperation = 'source-over'; }
       const gr = g.createLinearGradient(0, yt, 0, yb);
       if (n.st === 'miss') { gr.addColorStop(0, 'rgba(150,150,160,.45)'); gr.addColorStop(1, 'rgba(90,90,100,.45)'); }
       else if (n.st === 'hit') { gr.addColorStop(0, '#fff'); gr.addColorStop(1, rgbaA(col, 1)); }
       else { gr.addColorStop(0, rgbaA(col.map(v => Math.min(255, v + 90)), a)); gr.addColorStop(0.55, rgbaA(col, a)); gr.addColorStop(1, rgbaA(col.map(v => v * 0.55), a)); }
-      g.fillStyle = gr; g.beginPath(); g.roundRect(xl, yt, w, gh, Math.min(gh / 2, w / 3, 9)); g.fill(); g.shadowBlur = 0;
+      g.fillStyle = gr; g.beginPath(); g.roundRect(xl, yt, w, gh, Math.min(gh / 2, w / 3, 9)); g.fill();
       if (n.req && a > 0.5) { g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.roundRect(xl + w * 0.12, yt + gh * 0.14, w * 0.76, gh * 0.22, 3); g.fill(); }
-      const label = this.guitar ? String(n.fret) : (this.names ? pcName(n.m) : '');
+      const label = this.guitar ? String(n.fret) : (this.names || this.flat ? pcName(n.m) : '');
       if (label && gh >= 11 && w > 14 && (n.req || a > 0.2)) {
         g.fillStyle = n.st === 'hit' ? '#2a1a00' : 'rgba(15,8,25,.9)'; g.font = `800 ${Math.round(Math.min(this.guitar ? 17 : 12, gh * 0.62, w * 0.5))}px system-ui`;
         g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, xl + w / 2, yt + gh * 0.58);
@@ -2341,7 +2366,7 @@ function assignFrets(notes) {
     g.fillStyle = hl; g.fillRect(L0, hy - 14, R0 - L0, 16);
     // ---------- teclado / casilleros de guitarra ----------
     const targets = new Map();
-    for (const n of this.notes) if (n.req && n.st === 'pend' && (T != null ? Math.abs(n.beat - T) < 1e-6 : Math.abs(n.beat - this.tb) < 0.3)) targets.set(this.guitar ? 's' + n.str : n.m, n);
+    for (const n of this.win(this.tb - 1, this.tb + 2)) if (n.req && n.st === 'pend' && (T != null ? Math.abs(n.beat - T) < 1e-6 : Math.abs(n.beat - this.tb) < 0.3)) targets.set(this.guitar ? 's' + n.str : n.m, n);
     const kh = this.kbH;
     if (this.guitar) this.drawFrets(g, now, targets, kh);
     else this.drawKeys(g, now, targets, kh);
@@ -2391,6 +2416,18 @@ function assignFrets(notes) {
     }
     const sh = g.createLinearGradient(0, hy, 0, hy + 10); sh.addColorStop(0, 'rgba(0,0,0,.5)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = sh; g.fillRect(0, hy, this.W, 10);
+    // la tecla que tenés que tocar: nombre grande encima, imposible de perder
+    for (const [m, n] of targets) {
+      if (this.kx[m] == null) continue;
+      const cx = this.kx[m] + this.kw[m] / 2, blk = isBlack(m), y = hy + (blk ? kh * 0.62 : kh) - (blk ? 14 : 26), col = HCOL[n.hand];
+      const txt = pcName(m), fs = Math.max(13, Math.min(20, this.ww * 0.62));
+      g.font = `900 ${fs}px system-ui`; const tw = g.measureText(txt).width + 12;
+      g.fillStyle = rgbaA(col, 1); g.beginPath(); g.roundRect(cx - tw / 2, y - fs * 0.75, tw, fs * 1.5, 8); g.fill();
+      g.fillStyle = '#140c22'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, cx, y + 1);
+      // flechita que baja hacia la tecla
+      const b = 0.5 + 0.5 * Math.sin(now / 160); g.fillStyle = rgbaA(col, 0.9);
+      g.beginPath(); g.moveTo(cx - 8, hy - 22 + b * 6); g.lineTo(cx + 8, hy - 22 + b * 6); g.lineTo(cx, hy - 10 + b * 6); g.fill();
+    }
   };
 
   SG.drawFrets = function (g, now, targets, kh) {
@@ -2416,7 +2453,7 @@ function assignFrets(notes) {
     const W = this.W, hy = this.hitY, H = this.H;
     // puntaje que sube de a poco
     this.shown = this.shown + (this.score - this.shown) * 0.18; if (Math.abs(this.score - this.shown) < 1) this.shown = this.score;
-    const done = this.notes.filter(n => n.req && n.st !== 'pend').length;
+    const done = this.hits + this.miss;
     g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(0, 0, W, 4);
     const pg = g.createLinearGradient(0, 0, W, 0); pg.addColorStop(0, '#ffb547'); pg.addColorStop(1, this.fever ? '#ff7ad0' : '#ffe066');
     g.fillStyle = pg; g.fillRect(0, 0, W * (this.total ? done / this.total : 0), 4);
@@ -2536,6 +2573,14 @@ SG.drawPartner = function (g, now) {
   if (ja < 1.2) { g.globalAlpha = 1 - ja / 1.2; g.fillStyle = j.c; g.fillText(j.x, bx + 12, by + 82); g.globalAlpha = 1; }
   if (Duo.pNote != null && now - Duo.pNoteAt < 900) { g.textAlign = 'right'; g.fillStyle = 'rgba(230,220,255,.9)'; g.fillText('♪ ' + noteName(Duo.pNote), bx + bw - 12, by + 82); }
   g.restore();
+};
+
+// notas entre dos tiempos (las notas están ordenadas por tiempo)
+SG.win = function (a, b) {
+  const N = this.notes; let lo = 0, hi = N.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (N[m].beat < a) lo = m + 1; else hi = m; }
+  const out = []; for (let i = lo; i < N.length && N[i].beat <= b; i++) out.push(N[i]);
+  return out;
 };
 </script>
 <script>// ================= Modo dúo (tocar con un amigo online) =================
@@ -2846,6 +2891,211 @@ const Lobby = {
 };
 $('duoBtn').addEventListener('click', () => Lobby.open());
 setInterval(() => { if (Duo.role === 'host' && !Duo.on) Duo.advertise(); }, 5000);
+</script>
+<script>// ================= Juego más fluido, claro y firme =================
+
+// ---- la próxima nota pendiente, sin recorrer toda la canción cada vez ----
+{
+  const reset0 = SG.resetPass.bind(SG);
+  SG.resetPass = function () { reset0(); this._pi = 0; };
+  SG.nextPending = function () {
+    const N = this.notes; let i = this._pi || 0;
+    while (i < N.length && !(N[i].req && N[i].st === 'pend')) i++;
+    this._pi = i;
+    return i < N.length ? N[i].beat : null;
+  };
+}
+
+// ---- saltear la nota que no sale (modo Espera) ----
+SG.skip = function () {
+  if (this.state !== 'play' || this.paused || this.demo) return;
+  const T = this.nextPending(); if (T == null) return;
+  for (const n of this.notes) if (n.req && n.st === 'pend' && Math.abs(n.beat - T) < 1e-6) { n.st = 'miss'; n.err++; this.miss++; }
+  this.breakCombo(); this.waitT = 0;
+  this.pop('Salteada', this.notes.find(n => Math.abs(n.beat - T) < 1e-6)?.m ?? 60, '#c9b8ff');
+};
+{
+  const hud0 = SG.drawHud.bind(SG);
+  SG.drawHud = function (g, now, T) {
+    hud0(g, now, T);
+    const W = this.W, hy = this.hitY;
+    if (this.waiting && this.waitT > 5 && T != null && !this.paused) {
+      g.textAlign = 'center'; g.font = '700 15px system-ui'; g.fillStyle = 'rgba(255,255,255,.8)';
+      g.fillText('¿No sale? Enter (o el botón ⏭) la saltea', W / 2, hy * 0.4 + 30);
+    }
+    // aviso fijo si el piano USB se desconectó en medio de la canción
+    if (Midi.was && !Midi.on && !Mic.on) {
+      g.fillStyle = 'rgba(200,40,60,.92)'; g.beginPath(); g.roundRect(W / 2 - 170, hy * 0.18, 340, 40, 12); g.fill();
+      g.fillStyle = '#fff'; g.font = '800 15px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('🔌 Se cortó el piano USB · reconectando…', W / 2, hy * 0.18 + 20); g.textBaseline = 'alphabetic';
+    }
+  };
+}
+
+// ---- piano USB: reconexión más rápida y sin pedir acceso de nuevo si no hace falta ----
+{
+  const bind0 = Midi.bind.bind(Midi);
+  Midi.bind = async function () { if (this.binding) return; this.binding = true; try { await bind0(); if (this.on) this.was = true; } finally { this.binding = false; } };
+  let lastFix = 0;
+  setInterval(() => {
+    if (!Midi.acc) return;
+    const conn = [...Midi.acc.inputs.values()].filter(i => i.state === 'connected');
+    if (!conn.length) { if (performance.now() - lastFix > 2500) { lastFix = performance.now(); Midi.fix(); } }
+    else if (!Midi.on || conn.some(i => i.connection !== 'open')) Midi.bind();
+  }, 700);
+}
+
+// ---- botones del juego: saltear, vista, pantalla completa ----
+{
+  const bar = $('sgPause').parentElement;
+  const mk = (id, txt, title) => { const b = document.createElement('button'); b.id = id; b.textContent = txt; b.title = title; bar.prepend(b); return b; };
+  const full = mk('sgFull', '⛶ Pantalla completa', 'Jugá en pantalla completa (F)');
+  const view = mk('sgView', '', 'Cambiá entre la vista clara (2D) y la autopista 3D (V)');
+  const skip = mk('sgSkip', '⏭ Saltear', 'Saltea la nota que el juego está esperando (Enter)');
+  const viewTxt = () => { view.textContent = store.get('hwView', '2d') === '2d' ? '🎯 Vista clara' : '🛣️ Vista 3D'; };
+  viewTxt();
+  view.onclick = () => { store.set('hwView', store.get('hwView', '2d') === '2d' ? '3d' : '2d'); viewTxt(); SG.resize(); view.blur(); };
+  skip.onclick = () => { SG.skip(); skip.blur(); };
+  full.onclick = () => { full.blur(); document.fullscreenElement ? document.exitFullscreen() : $('sgGame').requestFullscreen?.().catch(() => {}); };
+  document.addEventListener('fullscreenchange', () => { full.textContent = document.fullscreenElement ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa'; setTimeout(() => SG.state !== 'menu' && SG.resize(), 60); });
+  addEventListener('resize', () => { if (SG.state !== 'menu') SG.resize(); });
+  addEventListener('keydown', e => {
+    if (SG.state !== 'play' || !$('v-song').classList.contains('show') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+    if (e.key === 'Enter') { e.preventDefault(); SG.skip(); }
+    else if (e.key === 'Escape' && !document.fullscreenElement) SG.togglePause();
+  });
+}
+
+// ================= Frase por frase =================
+// Escuchás una frase, la tocás; si sale bien pasás a la siguiente, si no, se repite.
+const Coach = {
+  on: false,
+  start() {
+    const p = SG.piece(); if (!p) return;
+    this.list = phrasesOf(p).list; this.i = 0; this.on = true; this.tries = 0;
+    this.go(true);
+  },
+  go(listen) {
+    const [a, b] = this.list[this.i], c = [a, b]; c.label = `Frase ${this.i + 1} de ${this.list.length}`;
+    SG.begin({ custom: c, demo: listen && store.get('coachListen', true) });
+  },
+  stop() { this.on = false; },
+};
+{
+  const pass0 = SG.passDone.bind(SG), demo0 = SG.demoDone.bind(SG), quit0 = SG.quit.bind(SG), fin0 = SG.finish.bind(SG);
+  SG.demoDone = function () { if (Coach.on) { Coach.go(false); return; } demo0(); };
+  SG.quit = function () { Coach.stop(); quit0(); };
+  SG.passDone = function () {
+    if (!Coach.on || this.demo) return pass0();
+    const acc = this.accNow(); this.statsAdd(); Coach.tries++;
+    if (acc >= 0.85) {
+      Coach.i++; Coach.tries = 0;
+      if (Coach.i >= Coach.list.length) { Coach.stop(); toast('🏆', '¡Aprendiste toda la canción!', 'Ahora probala entera'); return fin0(acc); }
+      toast('✅', `Frase superada · ${Math.round(acc * 100)}%`, `Vamos con la ${Coach.i + 1} de ${Coach.list.length}`);
+      const sc = this.score; setTimeout(() => { if (Coach.on) { Coach.go(true); this.score = sc; } }, 900);
+      this.state = 'over'; return;
+    }
+    // no salió: la repetimos, y si cuesta mucho, más lento
+    if (this.mode !== 'wait' && acc < 0.6 && this.mul > 0.4) this.setSpeed(Math.max(0.4, +(this.mul - 0.1).toFixed(2)));
+    this.pop(`${Math.round(acc * 100)}% · otra vez (necesitás 85%)`, this.notes.find(n => n.req)?.m ?? 60, '#ffffff');
+    if (Coach.tries >= 3 && Coach.tries % 3 === 0) { Coach.go(true); return; } // cada 3 intentos la volvés a escuchar
+    this.resetPass(); this.tb = this.b0 - this.look * 0.6;
+  };
+  const row = $('sgPlay').parentElement, b = document.createElement('button');
+  b.id = 'sgCoach'; b.className = 'big'; b.textContent = '🧩 Frase por frase'; b.title = 'Escuchás una frase, la tocás y cuando te sale pasás a la siguiente';
+  row.insertBefore(b, $('sgListen'));
+  b.onclick = () => Coach.start();
+  $('sgPlay').addEventListener('click', () => Coach.stop(), true);
+  $('sgListen').addEventListener('click', () => Coach.stop(), true);
+}
+
+// ================= Importar una canción desde un audio (MP3) =================
+// Todo pasa en tu compu: el audio no sale de tu navegador. Usa Basic Pitch (Spotify, Apache-2.0).
+const AudioImport = {
+  BP: 'https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1',
+  busy: false,
+  ui(txt, pct) {
+    let m = $('aiBox');
+    if (!m) { m = document.createElement('div'); m.id = 'aiBox'; m.className = 'aibox'; m.innerHTML = '<div class="aiin"><b id="aiT"></b><div class="aibar"><i id="aiP"></i></div><span class="hint">El audio se procesa en tu compu, no se sube a ningún lado.</span></div>'; document.body.appendChild(m); }
+    m.classList.toggle('hidden', txt == null); if (txt == null) return;
+    $('aiT').textContent = txt; $('aiP').style.width = Math.round((pct || 0) * 100) + '%';
+  },
+  async file(f) {
+    if (this.busy) return; this.busy = true;
+    try {
+      this.ui('Leyendo el audio…', 0.02);
+      ensureCtx();
+      const dec = await ctx.decodeAudioData(await f.arrayBuffer());
+      const secs = Math.min(dec.duration, 600);
+      const off = new OfflineAudioContext(1, Math.ceil(secs * 22050), 22050), src = off.createBufferSource();
+      src.buffer = dec; src.connect(off.destination); src.start(0, 0, secs);
+      const mono = (await off.startRendering()).getChannelData(0);
+      this.ui('Cargando el detector de notas (la primera vez tarda un poco)…', 0.05);
+      const mod = await import(this.BP + '/+esm');
+      const bp = new mod.BasicPitch(this.BP + '/model/model.json');
+      const frames = [], onsets = [], contours = [];
+      await bp.evaluateModel(mono, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); },
+        p => this.ui(`Sacando las notas… ${Math.round(p * 100)}%`, 0.08 + p * 0.88));
+      const raw = mod.noteFramesToTime(mod.outputToNotesPoly(frames, onsets, 0.5, 0.3, 11, true, null, null, true));
+      const p = this.toPiece(raw.map(n => ({ m: n.pitchMidi, t: n.startTimeSeconds, d: n.durationSeconds, a: n.amplitude })), f.name);
+      const list = store.get('midis', []); list.push(p); while (list.length > 12) list.shift();
+      store.set('midis', list);
+      if (!store.get('midis', []).some(x => x.id === p.id)) PIECES.push(p);
+      SG.sel = p.id; SG.filter = 'midi'; SG.renderMenu();
+      this.ui(null);
+      toast('🎧', 'Canción lista', `${p.t} · ${p.R.length} notas derecha, ${p.L.length} izquierda · ${p.bpm} bpm`);
+      return p;
+    } catch (e) {
+      this.ui(null); alert('No pude convertir ese audio: ' + (e.message || e) + '\n\nProbá con un audio de piano solo (sin voz ni batería): sale mucho mejor.');
+    } finally { this.busy = false; }
+  },
+  // notas sueltas → canción con mano derecha (melodía) e izquierda (bajo)
+  toPiece(ns, name) {
+    ns = ns.filter(n => n.d >= 0.06 && n.a >= 0.25 && n.m >= 21 && n.m <= 108).sort((a, b) => a.t - b.t);
+    if (ns.length < 8) throw new Error('casi no encontré notas');
+    const bpm = this.tempo(ns), spb = 60 / bpm, q = 1 / 4;              // cuantizamos a semicorcheas
+    const t0 = ns[0].t;
+    const qz = x => Math.round(x / spb / q) * q;
+    // agrupamos las notas que empiezan juntas (acordes)
+    const groups = new Map();
+    for (const n of ns) { const b = qz(n.t - t0); if (!groups.has(b)) groups.set(b, []); groups.get(b).push(n); }
+    const beats = [...groups.keys()].sort((a, b) => a - b);
+    // división entre manos: se adapta a la canción (la mitad entre lo más grave y lo más agudo de cada momento)
+    const R = [], L = []; let split = 60;
+    for (const b of beats) {
+      const g = groups.get(b).sort((x, y) => y.m - x.m), top = g[0], bot = g[g.length - 1];
+      const dur = n => Math.max(q, Math.min(4, Math.round(n.d / spb / q) * q));
+      if (g.length > 1 && top.m - bot.m >= 7) { R.push([top.m, b, dur(top)]); L.push([bot.m, b, dur(bot)]); split = split * 0.8 + (top.m + bot.m) / 2 * 0.2; }
+      else (top.m >= split ? R : L).push([top.m, b, dur(top)]);
+    }
+    // una nota por vez y por mano: si una se pisa con la siguiente, la acortamos
+    const tidy = a => { a.sort((x, y) => x[1] - y[1]); const o = []; for (const n of a) { const last = o[o.length - 1]; if (last && last[1] === n[1]) continue; if (last && last[1] + last[2] > n[1]) last[2] = Math.max(q, n[1] - last[1]); o.push(n); } return o; };
+    let r = tidy(R), l = tidy(L); if (!r.length) { r = l; l = []; }
+    const len = Math.max(...[...r, ...l].map(x => x[1] + x[2]));
+    return { id: 'audio_' + Date.now(), emo: '🎧', t: name.replace(/\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i, '').slice(0, 40), a: `Sacada de tu audio · ${r.length + l.length} notas`, lvl: 'midi',
+      bpm, bar: 4, pickup: 0, phrase: len / 4 > 48 ? 4 : 2, R: r, L: l };
+  },
+  // tempo aproximado: el pulso que mejor coincide con los comienzos de notas
+  tempo(ns) {
+    const fps = 100, T = Math.ceil(ns[ns.length - 1].t * fps) + 1, env = new Float32Array(T);
+    for (const n of ns) env[Math.round(n.t * fps)] += n.a;
+    let best = 90, bs = -1;
+    for (let bpm = 60; bpm <= 160; bpm++) {
+      const lag = 60 / bpm * fps; let s = 0;
+      for (let i = 0; i + lag * 2 < T; i++) if (env[i]) s += env[i] * (env[Math.round(i + lag)] + 0.5 * env[Math.round(i + lag * 2)] + 0.5 * (env[Math.round(i + lag / 2)] || 0));
+      s *= 1 + 0.15 * Math.exp(-((bpm - 100) ** 2) / 1800);               // leve preferencia por tempos comunes
+      if (s > bs) { bs = s; best = bpm; }
+    }
+    return best;
+  },
+};
+{
+  const lbl = $('sgMidi').parentElement, a = document.createElement('label');
+  a.className = 'btnlike'; a.title = 'Convertí un audio (MP3) de piano en una canción para practicar. Funciona mejor con piano solo.';
+  a.innerHTML = '🎧 Importar audio (MP3)<input type="file" id="sgAudio" accept="audio/*,.mp3,.wav,.ogg,.m4a" hidden>';
+  lbl.after(a);
+  $('sgAudio').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) AudioImport.file(f); };
+}
 </script>
 <script>showView(store.get('view', 'song'));</script>
 </body>
