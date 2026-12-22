@@ -3063,9 +3063,11 @@ const AudioImport = {
     // división entre manos: se adapta a la canción (la mitad entre lo más grave y lo más agudo de cada momento)
     const R = [], L = []; let split = 60;
     for (const b of beats) {
-      const g = groups.get(b).sort((x, y) => y.m - x.m), top = g[0], bot = g[g.length - 1];
+      // sacamos los armónicos (octava, quinta arriba de la octava, dos octavas) que el detector confunde con notas
+      const all = groups.get(b), g = all.filter(n => !all.some(o => o !== n && o.m < n.m && [12, 19, 24, 28].includes(n.m - o.m) && n.a < o.a * 1.15)).sort((x, y) => y.m - x.m);
+      const top = g[0], bot = g[g.length - 1];
       const dur = n => Math.max(q, Math.min(4, Math.round(n.d / spb / q) * q));
-      if (g.length > 1 && top.m - bot.m >= 7) { R.push([top.m, b, dur(top)]); L.push([bot.m, b, dur(bot)]); split = split * 0.8 + (top.m + bot.m) / 2 * 0.2; }
+      if (g.length > 1 && top.m - bot.m >= 7 && bot.m < split + 6) { R.push([top.m, b, dur(top)]); L.push([bot.m, b, dur(bot)]); split = split * 0.8 + (top.m + bot.m) / 2 * 0.2; }
       else (top.m >= split ? R : L).push([top.m, b, dur(top)]);
     }
     // una nota por vez y por mano: si una se pisa con la siguiente, la acortamos
